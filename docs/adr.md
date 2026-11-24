@@ -88,35 +88,29 @@ Una prueba recorre todas las respuestas, de cada usuario, buscando `internal|pri
 **Alternativas descartadas:** copiar los tipos en el visor (se desincronizan en silencio); un paquete `shared/` aparte (otro workspace para tres tipos); una librería de componentes (dependencia grande para cuatro controles).
 **Consecuencias:** si la API cambia un DTO, `npm run typecheck` falla en el visor. El visor depende de la ruta de carpetas de la API, así que mover `dto.ts` obliga a tocar `api-types.ts`. Si los repositorios se separan, la salida estándar es publicar el contrato como OpenAPI (`@fastify/swagger`) y generar los tipos del visor (`openapi-typescript`). No se hace ahora porque el enunciado no lo pide.
 
-## ADR-014 — Despliegue serverless en AWS con GitHub Actions
-**Contexto:** queremos una demo pública del proyecto que sea segura, que cueste casi nada con poco tráfico y que se despliegue sola al hacer push. La API tiene pocos endpoints, no guarda estado y no usa base de datos. El visor es un build estático. Las nubes pesan 32, 19 y 6,4 MB, y una respuesta de Lambda tras API Gateway tiene un límite de unos 6 MB, así que la API no puede servirlas directamente.
+## ADR-014 — Despliegue en AWS con nubes firmadas (extra, fuera del enunciado)
+**Estado:** Propuesta, hasta verificarla desplegada.
+**Contexto:** el despliegue es un extra posterior a la entrega para practicar AWS. En local se cumple el enunciado exacto. En AWS se aceptan variaciones documentadas, porque Lambda no es buena para transmitir decenas de MB (su respuesta en búfer admite unos 6 MB).
+
+Opción A, estricta (descartada):
+```
+CloudFront ── /*     → S3 privado (visor)
+           └─ /api/* → API Gateway REST (streaming) → Lambda + Fastify (JSON y .pts en el paquete, issues en memoria)
+```
+Opción B, elegida:
+```
+CloudFront ── /*        → S3 privado (visor)
+           ├─ /clouds/* → firma válida → S3 privado (.pts)
+           └─ /api/*    → API Gateway HTTP API → Lambda + Fastify (JSON en el paquete, clave en SSM, issues en memoria)
+```
 **Decisión:**
-1. **Visor:** el build de Vite va a un bucket S3 privado, servido por CloudFront con Origin Access Control y HTTPS.
-2. **API:** Fastify corre en Lambda (`@fastify/aws-lambda`) detrás de API Gateway HTTP API, que aporta *throttling*. CloudFront enruta `/api/*` a API Gateway, de modo que visor y API comparten dominio y no hace falta CORS.
-3. **Caché de `/api/*`:** CloudFront no cachea nada de esa ruta y reenvía `Authorization`, `If-None-Match` y las cabeceras de respuesta sin tocarlas. Así se mantienen `ETag` por usuario, `Cache-Control: private` y `Vary: Authorization` (ADR-007). Una prueba contra el entorno desplegado lo verifica.
-4. **Nubes:** los `.pts` se guardan tal cual, sin comprimir, en un bucket S3 privado con Block Public Access. `GET /api/projects/:id/cloud` mantiene la autorización actual. Si el usuario puede ver el proyecto, la API responde con una URL prefirmada de S3 que caduca a los 60 s. Si no puede, responde el mismo 404 de siempre (ADR-006). Es otra implementación del `CloudStore` existente, así que el dominio no cambia.
-5. **Datos:** los JSON del kit van dentro del paquete de la Lambda. `internal` sigue sin salir del servidor (ADR-005).
-6. **CI/CD con GitHub Actions:** en cada pull request se ejecutan pruebas, typecheck y formato, sin desplegar. En cada push a `dev` se repite eso, se generan las nubes con `npm run setup` y se suben a S3, se sincroniza el visor, se invalida CloudFront y se actualiza la Lambda. `main` queda intacta con lo entregado dentro del plazo de la prueba. AWS se autentica por **OIDC** con un rol que solo acepta este repo y la rama `dev` y que tiene permisos mínimos. No hay claves de AWS guardadas. `concurrency` impide dos despliegues simultáneos.
-7. **Infraestructura como código** para todos los recursos, de modo que el entorno se pueda recrear y destruir.
-8. **Control de gasto:** AWS Budget con alerta, *throttling* en API Gateway y expiración corta de las URLs.
+1. La autorización sigue solo en la API. En AWS, `/cloud` responde 404 como hoy o un `302` con `Cache-Control: no-store` a una URL firmada de CloudFront, en el mismo dominio y válida para un archivo durante 30 s. En local responde `200`/`206` directo.
+2. `CloudStore` podrá devolver un archivo o una redirección. `lambda.ts` envuelve la misma `buildApp()` y `server.ts` no cambia.
+3. CloudFront no cachea `/api/*` y reenvía `Authorization` e `If-None-Match` (ADR-007). En `/clouds/*` no reenvía el token a S3. Los buckets son privados (OAC).
+4. La clave privada se genera fuera de Terraform y se guarda cifrada en SSM; solo la lee el rol de Lambda. Se rota aceptando dos claves públicas a la vez.
+5. Los issues siguen en memoria. DynamoDB queda como ejercicio opcional.
+6. Terraform se aplica a mano. Un push a `dev` despliega el código por OIDC; `main` no despliega. Free plan, Budget y *throttling*.
 
-**Alternativas descartadas:**
-- **EC2 con Docker:** es más familiar y no tiene el límite de 6 MB, pero cuesta dinero aunque nadie lo use, y obliga a parchear y asegurar el servidor y el SSH. Más superficie de ataque.
-- **App Runner o ECS Fargate:** evita gestionar servidores, pero tiene un costo fijo mensual que no se justifica para una demo.
-- **Una Lambda por endpoint, sin Fastify:** arranca más rápido en frío, pero duplica validación, autorización y pruebas en cada función y ata el código a AWS. Con `@fastify/aws-lambda` se añade solo `lambda.ts`, que envuelve la misma `buildApp()`: las rutas y las pruebas (`app.inject()`) no cambian y `server.ts` sigue sirviendo en local.
-- **Lambda Function URL en vez de API Gateway:** es más simple y barata, pero no trae *throttling* integrado.
-- **URLs o cookies firmadas de CloudFront para las nubes:** cachean en el borde y abaratan la salida a gran escala, pero exigen gestionar y rotar un par de claves. Con tráfico de demo no ahorran nada. Es la mejora a hacer si hay tráfico real.
-- **Bucket de nubes público:** cualquiera podría descargar la nube de otro cliente sin pasar por la autorización.
-- **Formato binario en vez de `.pts`:** archivos más pequeños, pero cambia el formato que pide el enunciado y el parser del visor.
-- **Comprimir los `.pts` con gzip:** ahorra transferencia, pero `Content-Length` pasaría a indicar el tamaño comprimido y la barra de progreso real (ADR-009) dejaría de funcionar sin cambios en el visor. Con el nivel gratuito (100 GB de salida al mes, unas 1.700 cargas de las tres nubes) no hace falta. Es la mejora a hacer si hay tráfico real.
-- **Vercel, Render o Fly.io:** más fáciles, pero el objetivo es demostrar AWS.
-- **Desplegar cada rama:** multiplica recursos y costos. Las ramas solo ejecutan pruebas.
-
-**Consecuencias:**
-- Con poco tráfico el costo es de céntimos al mes: S3 guarda unos 58 MB, y Lambda, API Gateway y CloudFront entran en el nivel gratuito.
-- El visor hace dos peticiones por nube: pide la URL a la API y descarga desde S3. Hay que configurar CORS en el bucket de nubes. `AbortController` sigue cancelando la descarga (ADR-010). S3 comprueba la caducidad al empezar la descarga, así que una descarga lenta que empezó a tiempo termina bien. En cambio, cada reintento ("Try again") debe pedir una URL nueva a la API.
-- Arranque en frío: la primera petición tras un rato sin uso tarda unos cientos de ms más mientras arranca Fastify.
-- La barra de progreso funciona igual que en local: S3 envía `Content-Length` con el tamaño real del `.pts`.
-- Quien tiene la URL prefirmada puede descargar la nube durante 60 s. Es aceptable: solo la obtiene quien ya está autorizado.
-- En local nada cambia: `CloudFileStore` sigue sirviendo desde disco y los evaluadores ejecutan el kit como siempre.
-- Hay más piezas que conocer: IAM, OIDC, CloudFront y la herramienta de IaC.
+**Alternativas descartadas:** A (Lambda activa en cada descarga, redesplegar por cada nube); URL prefirmada de S3 (otro dominio: CORS y token); autorizar en el borde (duplica reglas); RDS (instancia y red para guardar un reporte); EC2 con Docker (administrar servidor; plan B); bucket público (salta la autorización).
+**Consecuencias:** una prueba que no siga redirecciones ve `302` en AWS. Quien copie el enlace puede usarlo mientras no caduque. Los issues se pierden al reciclarse la Lambda. Los tokens del kit son públicos en la demo, así que solo se despliegan sus datos de prueba.
+**Por verificar:** `Range` y `Content-Length` tras el `302`, también en Safari; cancelación; aislamiento entre usuarios; que la cuenta permita estas piezas.
