@@ -1,0 +1,94 @@
+# Viewer: private bucket, readable only through CloudFront.
+resource "aws_s3_bucket" "viewer" {
+  bucket_prefix = "site-viewer-lite-" # AWS adds a unique suffix
+  force_destroy = true                # `destroy` also deletes the files: they can be rebuilt
+}
+
+# Protect the bucket from public access, even if a policy is misconfigured.
+resource "aws_s3_bucket_public_access_block" "viewer" {
+  bucket                  = aws_s3_bucket.viewer.id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# CloudFront signs its requests to S3 so the bucket can recognise it.
+resource "aws_cloudfront_origin_access_control" "viewer" {
+  name                              = "site-viewer-lite"
+  origin_access_control_origin_type = "s3"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+}
+
+# Policies maintained by AWS, looked up by name.
+data "aws_cloudfront_cache_policy" "optimized" {
+  name = "Managed-CachingOptimized"
+}
+
+data "aws_cloudfront_response_headers_policy" "security" {
+  name = "Managed-SecurityHeadersPolicy"
+}
+
+# domain_name is where search files, origin_access_control_id is how CloudFront signs requests to S3. 
+resource "aws_cloudfront_distribution" "main" {
+  enabled             = true
+  default_root_object = "index.html"
+  price_class         = "PriceClass_100" # cheapest set of edge locations
+
+  origin {
+    origin_id                = "viewer"
+    domain_name              = aws_s3_bucket.viewer.bucket_regional_domain_name
+    origin_access_control_id = aws_cloudfront_origin_access_control.viewer.id
+  }
+
+  default_cache_behavior {
+    target_origin_id           = "viewer"
+    viewer_protocol_policy     = "redirect-to-https"
+    allowed_methods            = ["GET", "HEAD"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = true
+    cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
+  }
+
+  restrictions {
+    geo_restriction {
+      restriction_type = "none"
+    }
+  }
+
+  viewer_certificate {
+    cloudfront_default_certificate = true # HTTPS on *.cloudfront.net, no domain needed
+  }
+}
+
+# Only this distribution may read the bucket.
+data "aws_iam_policy_document" "viewer" {
+  statement {
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.viewer.arn}/*"]
+    principals {
+      type        = "Service"
+      identifiers = ["cloudfront.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "AWS:SourceArn"
+      values   = [aws_cloudfront_distribution.main.arn]
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "viewer" {
+  bucket = aws_s3_bucket.viewer.id
+  policy = data.aws_iam_policy_document.viewer.json
+}
+
+output "url" {
+  value = "https://${aws_cloudfront_distribution.main.domain_name}"
+}
+
+output "viewer_bucket" {
+  value = aws_s3_bucket.viewer.id
+}
