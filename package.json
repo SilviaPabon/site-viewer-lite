@@ -11,6 +11,7 @@
   "scripts": {
     "setup": "node scripts/setup-clouds.mjs",
     "dev": "concurrently -k -n api,web -c blue,green \"npm run dev -w api\" \"npm run dev -w visor-web\"",
+    "build:lambda": "node scripts/build-lambda.mjs",
     "test": "npm test -w api",
     "typecheck": "npm run typecheck --workspaces",
     "format": "prettier --write .",
