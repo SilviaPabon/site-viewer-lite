@@ -17,6 +17,8 @@ await build({
   platform: "node",
   target: "node22",
   format: "esm",
+  // The Lambda runtime already ships the AWS SDK: smaller package, nothing to keep updated.
+  external: ["@aws-sdk/*"],
   // Some dependencies are CommonJS and expect require() and __dirname to exist.
   banner: {
     js: 'import { createRequire as __cr } from "node:module"; import { fileURLToPath as __fp } from "node:url"; const require = __cr(import.meta.url); const __filename = __fp(import.meta.url); const __dirname = __fp(new URL(".", import.meta.url));',
