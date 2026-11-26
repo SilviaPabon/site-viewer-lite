@@ -1,0 +1,64 @@
+# Push to `dev` → test → build → deploy code to AWS. `main` never deploys.
+# Infrastructure (Terraform) is still applied by hand; this only ships code.
+name: deploy-dev
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  id-token: write # lets the job ask GitHub for an OIDC token
+  contents: read
+
+concurrency: # one deploy at a time; a newer push waits
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_REGION: us-east-2
+      LAMBDA_NAME: site-viewer-lite-api
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test # nothing deploys if a rule breaks
+
+      - name: Build viewer and Lambda
+        run: |
+          npm run build -w visor-web
+          npm run build:lambda
+          (cd api/dist/lambda && zip -qr ../lambda.zip .)
+
+      - uses: aws-actions/configure-aws-credentials@v5
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      # Every cloud in projects.json must be in S3, or AWS would answer 403 instead of 404.
+      - name: Check clouds exist
+        run: |
+          expected=$(jq -r '.[].cloud // empty' site-viewer-lite-starter/data/projects.json | sort -u)
+          present=$(aws s3api list-objects-v2 --bucket "${{ vars.CLOUDS_BUCKET }}" --prefix clouds/ \
+            --query 'Contents[].Key' --output text | tr '\t' '\n' | sed 's#^clouds/##' | sort -u)
+          missing=$(comm -23 <(echo "$expected") <(echo "$present"))
+          if [ -n "$missing" ]; then echo "Missing in S3: $missing"; exit 1; fi
+
+      - name: Deploy Lambda
+        run: |
+          aws lambda update-function-code --function-name "$LAMBDA_NAME" \
+            --zip-file fileb://api/dist/lambda.zip > /dev/null
+          aws lambda wait function-updated --function-name "$LAMBDA_NAME"
+
+      - name: Deploy viewer
+        run: |
+          aws s3 sync visor-web/dist "s3://${{ vars.VIEWER_BUCKET }}" --delete
+          aws cloudfront create-invalidation --distribution-id "${{ vars.DISTRIBUTION_ID }}" --paths "/*" > /dev/null

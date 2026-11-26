@@ -78,6 +78,11 @@ resource "aws_lambda_function" "api" {
     }
   }
 
+  # After the first apply, CI owns the code: a local apply must not roll it back.
+  lifecycle {
+    ignore_changes = [filename, source_code_hash]
+  }
+
   depends_on = [aws_iam_role_policy.api_logs, aws_iam_role_policy.api_cloud_key]
 }
 

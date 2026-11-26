@@ -89,7 +89,7 @@ Una prueba recorre todas las respuestas, de cada usuario, buscando `internal|pri
 **Consecuencias:** si la API cambia un DTO, `npm run typecheck` falla en el visor. El visor depende de la ruta de carpetas de la API, así que mover `dto.ts` obliga a tocar `api-types.ts`. Si los repositorios se separan, la salida estándar es publicar el contrato como OpenAPI (`@fastify/swagger`) y generar los tipos del visor (`openapi-typescript`). No se hace ahora porque el enunciado no lo pide.
 
 ## ADR-014 — Despliegue en AWS con nubes firmadas (extra, fuera del enunciado)
-**Estado:** Propuesta, hasta verificarla desplegada.
+**Estado:** Aceptada. Desplegada y verificada en us-east-2 (2026-11-26), salvo lo indicado en *Por verificar*.
 **Contexto:** el despliegue es un extra posterior a la entrega para practicar AWS. En local se cumple el enunciado exacto. En AWS se aceptan variaciones documentadas, porque Lambda no es buena para transmitir decenas de MB (su respuesta en búfer admite unos 6 MB).
 
 Opción A, estricta (descartada):
@@ -112,5 +112,13 @@ CloudFront ── /*        → S3 privado (visor)
 6. Terraform se aplica a mano. Un push a `dev` despliega el código por OIDC; `main` no despliega. Free plan, Budget y *throttling*.
 
 **Alternativas descartadas:** A (Lambda activa en cada descarga, redesplegar por cada nube); URL prefirmada de S3 (otro dominio: CORS y token); autorizar en el borde (duplica reglas); RDS (instancia y red para guardar un reporte); EC2 con Docker (administrar servidor; plan B); bucket público (salta la autorización).
+**Matices:**
+- CloudFront aplica la decisión, no la toma: solo comprueba que la firma sea válida, para ese archivo y sin caducar. Quién puede ver qué lo decide la API con las mismas reglas que en local.
+- Los 30 s son para empezar la descarga; una descarga ya empezada termina. El enlace es de portador, como el token: robarlo exige controlar el navegador del cliente, que ya tiene el token. No se puede adivinar ni cambiar de archivo (403).
+- Si `projects.json` declara una nube que no está en S3, AWS responde 403 en vez del 404 local. No se consulta S3 en cada petición; el despliegue debe comprobar que existan todas.
+- La clave pública se versiona (`infra/keys/`). La privada solo vive en SSM: no está en git, en GitHub Secrets ni en el estado de Terraform.
+- Los tokens del kit no son un login. Con uno real: sesiones cortas, cookie `HttpOnly`, MFA y revocación.
+
 **Consecuencias:** una prueba que no siga redirecciones ve `302` en AWS. Quien copie el enlace puede usarlo mientras no caduque. Los issues se pierden al reciclarse la Lambda. Los tokens del kit son públicos en la demo, así que solo se despliegan sus datos de prueba.
-**Por verificar:** `Range` y `Content-Length` tras el `302`, también en Safari; cancelación; aislamiento entre usuarios; que la cuenta permita estas piezas.
+**Verificado:** `302` con `no-store`, `403` sin firma, aislamiento entre clientes (404), y carga con progreso en el navegador.
+**Por verificar:** Safari en iPad; cancelación en la red real.
