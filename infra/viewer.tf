@@ -65,6 +65,25 @@ resource "aws_cloudfront_distribution" "main" {
     response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
   }
 
+  origin {
+    origin_id                = "clouds"
+    domain_name              = aws_s3_bucket.clouds.bucket_regional_domain_name
+    origin_access_control_id = aws_cloudfront_origin_access_control.viewer.id # same signing, other bucket
+  }
+
+  # /clouds/* only with a valid signed link. CloudFront checks the signature, the API decided the user.
+  ordered_cache_behavior {
+    path_pattern               = "/clouds/*"
+    target_origin_id           = "clouds"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = false # binary; keeps Content-Length for the progress bar
+    trusted_key_groups         = [aws_cloudfront_key_group.clouds.id]
+    cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id # ignores ?Policy=..., so links share the cache
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
+  }
+
   default_cache_behavior {
     target_origin_id           = "viewer"
     viewer_protocol_policy     = "redirect-to-https"

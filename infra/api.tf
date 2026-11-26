@@ -43,6 +43,21 @@ resource "aws_iam_role_policy" "api_logs" {
   policy = data.aws_iam_policy_document.api_logs.json
 }
 
+# 4b. Read the cloud-signing key, and nothing else in SSM.
+#     The key uses the AWS-managed aws/ssm key, which already lets SSM decrypt for this account.
+data "aws_iam_policy_document" "api_cloud_key" {
+  statement {
+    actions   = ["ssm:GetParameter"]
+    resources = [data.aws_ssm_parameter.cloud_key.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "api_cloud_key" {
+  name   = "cloud-key"
+  role   = aws_iam_role.api.id
+  policy = data.aws_iam_policy_document.api_cloud_key.json
+}
+
 # 5. The Lambda.
 resource "aws_lambda_function" "api" {
   function_name    = "site-viewer-lite-api"
@@ -55,10 +70,15 @@ resource "aws_lambda_function" "api" {
   timeout          = 10
 
   environment {
-    variables = { DATA_DIR = "/var/task/data", NODE_ENV = "production" }
+    variables = {
+      DATA_DIR          = "/var/task/data"
+      NODE_ENV          = "production"
+      CLOUD_KEY_PAIR_ID = aws_cloudfront_public_key.clouds.id   # which key CloudFront must use
+      CLOUD_KEY_PARAM   = data.aws_ssm_parameter.cloud_key.name # where the private key is
+    }
   }
 
-  depends_on = [aws_iam_role_policy.api_logs]
+  depends_on = [aws_iam_role_policy.api_logs, aws_iam_role_policy.api_cloud_key]
 }
 
 # 6. API Gateway: every /api/... request goes to the Lambda.
