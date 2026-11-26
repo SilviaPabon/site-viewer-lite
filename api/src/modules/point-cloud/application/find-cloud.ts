@@ -3,12 +3,12 @@ import {
   findVisibleProject,
   type ProjectRepository,
 } from "../../projects/index.js";
-import type { CloudStore } from "../domain/cloud.js";
+import type { CloudLocation, CloudStore } from "../domain/cloud.js";
 
 export type CloudLookup =
   | { kind: "project-not-found" } // missing or not visible: same answer as every other /projects/:id route
   | { kind: "no-cloud" } // the project exists for this user but has no point cloud (rule 7)
-  | { kind: "found"; dir: string; file: string };
+  | { kind: "found"; location: CloudLocation };
 
 export async function findCloud(
   projects: ProjectRepository,
@@ -21,5 +21,5 @@ export async function findCloud(
   if (!project.cloud) return { kind: "no-cloud" };
 
   const located = await clouds.locate(project.cloud);
-  return located ? { kind: "found", ...located } : { kind: "no-cloud" };
+  return located ? { kind: "found", location: located } : { kind: "no-cloud" };
 }

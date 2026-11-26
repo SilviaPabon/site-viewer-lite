@@ -10,7 +10,7 @@ export function createCloudFileStore(dataDir: string): CloudStore {
       const file = path.basename(fileName);
       try {
         return (await stat(path.join(dir, file))).isFile()
-          ? { dir, file }
+          ? { kind: "file", dir, file }
           : undefined;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined;
