@@ -59,6 +59,57 @@ Arquitectura: Screaming (un módulo por feature) con Clean ligera dentro de cada
   - **La descarga se escribe en un único buffer** reservado según `Content-Length`, sin juntar trozos en una copia aparte, y el progreso se envía como máximo unas 100 veces.
   - **Sin decimación:** con 2 M de puntos no se ve necesaria. Si en un iPad real va lento, el siguiente paso sería cargar un punto de cada k en el worker. No se ha medido en un dispositivo real.
 
+## Arquitectura del sistema
+
+```mermaid
+flowchart TB
+  subgraph WEB["Visor web · visor-web/"]
+    direction TB
+    VUE["Vue 3 + TypeScript<br/>(Vite)"]
+    VM["Módulos: session · projects · viewer-3d<br/>point-cloud · issues · core"]
+    THREE["three.js<br/>cuartos como cajas + OrbitControls"]
+    WK["Web Worker<br/>descarga y parsea PTS1 con progreso"]
+    VUE --- VM
+    VM --> THREE
+    VM --> WK
+  end
+
+  subgraph API["API · api/"]
+    direction TB
+    FY["Fastify + TypeBox<br/>(validación y response schema)"]
+    MOD["Módulos: auth · projects · spaces<br/>point-cloud · issues · core"]
+    LAY["Cada módulo: domain → application → infra"]
+    FY --> MOD --> LAY
+  end
+
+  subgraph DATA["Datos (sin base de datos)"]
+    JSON[("JSON del kit<br/>users · projects · spaces")]
+    PTS[(".pts<br/>nubes de puntos")]
+    MEM[("Issues en memoria")]
+  end
+
+  VM -->|"fetch + Bearer token"| FY
+  WK -->|"GET /cloud (Range)"| FY
+  LAY --> JSON
+  LAY --> PTS
+  LAY --> MEM
+
+  subgraph TOOLS["Herramientas"]
+    T1["TypeScript · npm workspaces · Vitest · Prettier"]
+    T2["esbuild (paquete Lambda) · Terraform · GitHub Actions"]
+  end
+```
+
+| Capa | Tecnologías | Para qué |
+|---|---|---|
+| Visor | Vue 3, TypeScript, Vite | Interfaz: selector de usuario, lista, ficha y reportes |
+| 3D | three.js, Web Worker | Escena con cuartos y nube de 2 M de puntos sin bloquear la pestaña |
+| API | Node 22, Fastify, TypeBox | Rutas, validación de toda entrada y respuestas filtradas por rol |
+| Datos | JSON del kit, archivos `.pts`, memoria | El enunciado pide no usar base de datos |
+| Pruebas | Vitest | Cada regla del enunciado tiene su prueba |
+| Nube (extra) | CloudFront, S3, API Gateway, Lambda, SSM, ACM | Despliegue en AWS (sección siguiente) |
+| Automatización | Terraform, GitHub Actions (OIDC), esbuild | Infraestructura como código y despliegue desde `dev` |
+
 ## Despliegue en AWS (extra, fuera del enunciado)
 
 En local se cumple el enunciado exacto; en AWS cambia solo cómo se entrega la nube (ADR-014).

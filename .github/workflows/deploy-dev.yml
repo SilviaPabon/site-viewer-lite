@@ -5,6 +5,7 @@ name: deploy-dev
 on:
   push:
     branches: [dev]
+  workflow_dispatch: # "Run workflow" button; AWS still only accepts it when run on dev
 
 permissions:
   id-token: write # lets the job ask GitHub for an OIDC token
