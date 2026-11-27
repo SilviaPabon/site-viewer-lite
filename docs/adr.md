@@ -121,4 +121,4 @@ CloudFront ── /*        → S3 privado (visor)
 
 **Consecuencias:** una prueba que no siga redirecciones ve `302` en AWS. Quien copie el enlace puede usarlo mientras no caduque. Los issues se pierden al reciclarse la Lambda. Los tokens del kit son públicos en la demo, así que solo se despliegan sus datos de prueba.
 **Verificado:** `302` con `no-store`, `403` sin firma, aislamiento entre clientes (404), y carga con progreso en el navegador.
-**Por verificar:** Safari en iPad; cancelación en la red real.
+**Por verificar:** cancelación medida en la red real (en iPad la carga se ve bien).
