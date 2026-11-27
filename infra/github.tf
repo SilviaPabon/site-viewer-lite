@@ -29,7 +29,8 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:SilviaPabon/site-viewer-lite:ref:refs/heads/dev"]
+      # GitHub adds the owner and repo numeric ids: a deleted and re-created repo with the same name gets new ids.
+      values = ["repo:SilviaPabon@62608580/site-viewer-lite@1449696856:ref:refs/heads/dev"]
     }
   }
 }

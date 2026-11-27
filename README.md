@@ -59,6 +59,34 @@ Arquitectura: Screaming (un módulo por feature) con Clean ligera dentro de cada
   - **La descarga se escribe en un único buffer** reservado según `Content-Length`, sin juntar trozos en una copia aparte, y el progreso se envía como máximo unas 100 veces.
   - **Sin decimación:** con 2 M de puntos no se ve necesaria. Si en un iPad real va lento, el siguiente paso sería cargar un punto de cada k en el worker. No se ha medido en un dispositivo real.
 
+## Despliegue en AWS (extra, fuera del enunciado)
+
+En local se cumple el enunciado exacto; en AWS cambia solo cómo se entrega la nube (ADR-014).
+
+```mermaid
+flowchart LR
+  U["Navegador"] -->|HTTPS| CF["CloudFront<br/>site-viewer-lite.squirrelops.cloud"]
+
+  CF -->|"/*"| SV[("S3 privado<br/>visor")]
+  CF -->|"/api/*"| AG["API Gateway HTTP<br/>throttling 10 rps"]
+  CF -->|"/clouds/* solo con firma válida"| SC[("S3 privado<br/>nubes .pts")]
+
+  AG --> L["Lambda<br/>Fastify, mismas reglas que en local"]
+  L -.->|"clave privada, al arrancar"| SSM[("SSM<br/>SecureString")]
+  L -.->|"302 a /clouds/...?firma (30 s, un archivo)"| U
+
+  GH["GitHub Actions<br/>push a dev"] -.->|"OIDC: tests, build, deploy"| L
+  GH -.-> SV
+```
+
+1. **La API decide, CloudFront comprueba.** `GET /api/projects/:id/cloud` aplica las mismas reglas (401, 404 igual para ajeno e inexistente). Si hay permiso, responde `302` con `no-store` hacia un enlace firmado del mismo dominio, válido 30 s y para un solo archivo. Sin firma, o con la firma alterada o caducada, CloudFront responde `403`.
+2. **Mismo código, dos adaptadores.** `server.ts` usa el disco (`200`/`206`); `lambda.ts` usa el firmado. Las pruebas cubren los dos.
+3. **Nada público.** Los buckets solo se leen desde CloudFront (OAC). La clave privada vive solo en SSM; la pública está en `infra/keys/`.
+4. **Sin contraseñas en CI.** GitHub entra por OIDC con un rol que solo acepta este repositorio y la rama `dev`, y solo puede subir código.
+5. **Costo cero.** Free plan, presupuesto en 0 USD, sin Route 53 (el DNS está en Hostinger) y certificado ACM gratuito.
+
+La infraestructura está en `infra/` (Terraform, aplicado a mano). Un push a `dev` ejecuta `.github/workflows/deploy-dev.yml`.
+
 ## Pendiente / con un día más
 
 - Los reportes de problemas se guardan en memoria y se pierden al reiniciar. Habría que persistirlos en un archivo o una base de datos.

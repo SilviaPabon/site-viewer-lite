@@ -12,6 +12,7 @@
     ],
     "ask": [
       "Bash(npm install:*)",
+      "Bash(aws:*)",
       "Bash(cat:*)",
       "Bash(pnpm install:*)",
       "Bash(git commit:*)"

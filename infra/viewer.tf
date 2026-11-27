@@ -33,6 +33,7 @@ data "aws_cloudfront_response_headers_policy" "security" {
 # domain_name is where search files, origin_access_control_id is how CloudFront signs requests to S3. 
 resource "aws_cloudfront_distribution" "main" {
   enabled             = true
+  aliases             = [var.domain_name] # CloudFront also answers on our domain
   default_root_object = "index.html"
   price_class         = "PriceClass_100" # cheapest set of edge locations
 
@@ -101,7 +102,9 @@ resource "aws_cloudfront_distribution" "main" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = true # HTTPS on *.cloudfront.net, no domain needed
+    acm_certificate_arn      = aws_acm_certificate_validation.site.certificate_arn # only once issued
+    ssl_support_method       = "sni-only"                                          # free; "vip" costs a lot
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 }
 
@@ -128,7 +131,7 @@ resource "aws_s3_bucket_policy" "viewer" {
 }
 
 output "url" {
-  value = "https://${aws_cloudfront_distribution.main.domain_name}"
+  value = "https://${var.domain_name}"
 }
 
 output "viewer_bucket" {

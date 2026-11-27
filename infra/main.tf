@@ -19,3 +19,12 @@ provider "aws" {
     tags = { Project = "site-viewer-lite", ManagedBy = "terraform" }
   }
 }
+
+# CloudFront only accepts certificates from us-east-1, so this second provider is used for that alone.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+  default_tags {
+    tags = { Project = "site-viewer-lite", ManagedBy = "terraform" }
+  }
+}
